@@ -1,4 +1,4 @@
-﻿using NAudio.Lame;
+using NAudio.Lame;
 using NAudio.Wave;
 using FFMpegCore;
 using VGAudio;
@@ -11,21 +11,26 @@ public static class Audio
 {
     public static void ConvertToMai(string srcPath, string savePath, float padding = 0, Stream? src = null, string? previewFilename = null, Stream? preview = null, bool forceUseNAudio = false)
     {
-        ACB_File acbTemplate;
-        lock (_acbFileLoadLock) {
-            acbTemplate = ACB_File.Load(File.ReadAllBytes(Path.Combine(StaticSettings.exeDir, previewFilename is null ? "nopreview.acb" : "template.acb")), null);
-        }
-        var wrapper = new ACB_Wrapper(acbTemplate);
-        var trackBytes = LoadAndConvertFile(srcPath, FileType.Hca, false, 9170825592834449000, padding, src, forceUseNAudio);
+        var track = LoadAndConvertFile(srcPath, FileType.Hca, false, 9170825592834449000, padding, src, forceUseNAudio);
+        var sample = previewFilename == null ? null : LoadAndConvertFile(previewFilename, FileType.Hca, true, 9170825592834449000, 0, preview);
+        SaveBank(savePath, track, sample);
+    }
 
-        wrapper.Cues[0].AddTrackToCue(trackBytes, true, false, EncodeType.HCA);
-        if (previewFilename is not null)
+    // The practice clip is already PCM16; reuse the HCA encoder and bank template without an ffmpeg pass.
+    internal static void SavePcmBank(string path, MemoryStream pcm) =>
+        SaveBank(path, ConvertFile(pcm, FileType.Wave, FileType.Hca, false, 9170825592834449000), null);
+
+    private static void SaveBank(string path, byte[] track, byte[]? sample)
+    {
+        ACB_File template;
+        lock (_acbFileLoadLock)
         {
-            var previewTrackBytes = LoadAndConvertFile(previewFilename, FileType.Hca, true, 9170825592834449000, 0, preview);
-            wrapper.Cues[1].AddTrackToCue(previewTrackBytes, true, false, EncodeType.HCA);
+            template = ACB_File.Load(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, sample == null ? "nopreview.acb" : "template.acb")), null);
         }
-
-        wrapper.AcbFile.Save(savePath);
+        var wrapper = new ACB_Wrapper(template);
+        wrapper.Cues[0].AddTrackToCue(track, true, false, EncodeType.HCA);
+        if (sample != null) wrapper.Cues[1].AddTrackToCue(sample, true, false, EncodeType.HCA);
+        wrapper.AcbFile.Save(path);
     }
 
     // 不要 byte[] 转 memory stream 倒来倒去，直接传入 stream
