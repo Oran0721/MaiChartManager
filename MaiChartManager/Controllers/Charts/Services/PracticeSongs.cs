@@ -95,6 +95,22 @@ public static class PracticeSongs
                 await Task.Run(() => Audio.SavePcmBank(Path.Combine(sound.FullName, $"music{key:D6}.acb"), clip), token);
                 if (jacket != null) AssetBundleCreator.CreateMusicJacketAssetBundles(jacket, Path.Combine(stage, "AssetBundleImages"), key);
             }
+            // Opt Manager already exposes top-level TXT files as memos. Keep the record with its batch.
+            var memo = new StringBuilder()
+                .AppendLine("练习曲生成记录")
+                .AppendLine($"生成时间：{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}")
+                .AppendLine($"源曲：{music.Name}（{assetDir} / #{id} / {new[] { "BASIC", "ADVANCED", "EXPERT", "MASTER", "Re:MASTER" }[level]}）")
+                .AppendLine($"生成 Opt：{request.OptName}")
+                .AppendLine(FormattableString.Invariant($"前保留 {request.PreBeats:G} 拍，后保留 {request.PostBeats:G} 拍；淡入 {request.FadeInBeats:G} 拍，淡出 {request.FadeOutBeats:G} 拍"))
+                .AppendLine();
+            for (int i = 0; i < count; i++)
+            {
+                var part = parts[i];
+                memo.AppendLine($"{i + 1:D2}. {titles[i]}（#{ids[i]}，{part.Notes} 音符）")
+                    .AppendLine(FormattableString.Invariant($"    谱面：{chart.SecondsAt(bounds[i]):F3}–{chart.SecondsAt(bounds[i + 1]):F3} 秒（tick {bounds[i]}–{bounds[i + 1]}）"))
+                    .AppendLine(FormattableString.Invariant($"    原曲音频截取：{part.Start:F3}–{part.End:F3} 秒"));
+            }
+            File.WriteAllText(Path.Combine(stage, "练习曲生成记录.txt"), memo.ToString());
             await Step("publishing", count, "正在加入曲库…");
             PracticeOpt.CheckName(game, request.OptName);
         }, token);
