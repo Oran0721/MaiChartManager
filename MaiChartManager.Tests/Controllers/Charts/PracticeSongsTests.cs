@@ -47,6 +47,69 @@ public sealed class PracticeSongsTests
         Assert.Empty(Directory.EnumerateDirectories(StaticSettings.StreamingAssets, ".mcm-*"));
     }
 
+    [Fact]
+    public async Task FindsAnUnusedSuffixAndDoesNotOverwriteALateOpt()
+    {
+        using var fixture = new Fixture();
+        fixture.Seed();
+        var game = StaticSettings.GamePath;
+        var root = StaticSettings.StreamingAssets;
+        foreach (var name in new[] { "A789", "n790", "N999" }) Directory.CreateDirectory(Path.Combine(root, name));
+        var otherRoot = Directory.CreateDirectory(Path.Combine(game, "option", "N791")).FullName;
+        File.WriteAllText(Path.Combine(otherRoot, "keep.txt"), "external");
+        await fixture.Settings.RescanAll();
+        string suggested = PracticeOpt.SuggestName(game);
+        Assert.Equal("A792", suggested);
+        var request = new PracticeSongs.Request([384], suggested, "Synthetic late Opt");
+        var external = Directory.CreateDirectory(Path.Combine(root, suggested)).FullName;
+        File.WriteAllText(Path.Combine(external, "keep.txt"), "other installer");
+        await Assert.ThrowsAsync<IOException>(() => PracticeSongs.Generate(fixture.Settings, "A000", 10123, 3, request, null, default));
+        Assert.Equal("other installer", File.ReadAllText(Assert.Single(Directory.GetFiles(external))));
+        Assert.Equal("A793", PracticeOpt.SuggestName(game));
+        Assert.Empty(Directory.EnumerateDirectories(root, ".mcm-*"));
+    }
+
+    [Fact]
+    public async Task SecondBatchHasItsOwnCategoryResourcesAndSurvivesDeletionOfTheFirst()
+    {
+        using var fixture = new Fixture();
+        var source = fixture.Seed();
+        var original = Snapshot(source);
+        await fixture.Settings.RescanAll();
+        var request = new PracticeSongs.Request([384], "A789", "First exercise");
+        var first = await PracticeSongs.Generate(fixture.Settings, "A000", 10123, 3, request, null, default);
+        var second = await PracticeSongs.Generate(fixture.Settings, "A000", 10123, 3,
+            request with {OptName = "A790", BaseTitle = "Second exercise"}, null, default);
+        Assert.Empty(first.Ids.Intersect(second.Ids));
+        var a = Path.Combine(StaticSettings.StreamingAssets, first.OptName);
+        var b = Path.Combine(StaticSettings.StreamingAssets, second.OptName);
+        foreach (var folder in new[] { "musicGenre", "musicVersion", "Common" })
+        {
+            var aFiles = Snapshot(Path.Combine(a, folder));
+            var bFiles = Snapshot(Path.Combine(b, folder));
+            Assert.Single(aFiles);
+            Assert.Equal(aFiles, bFiles);
+        }
+        Assert.Equal(Path.Combine(fixture.GameRoot, "Sinmai_Data", "StreamingAssets", "A789"), Path.GetFullPath(a));
+        Directory.Delete(a, true);
+        await fixture.Settings.RescanAll();
+        Assert.Equal(original, Snapshot(source));
+        Assert.Equal(3, fixture.Settings.GetMusicList().Count);
+        var genre = Assert.Single(StaticSettings.GenreList.Where(g => g.GenreName == PracticeOpt.Group));
+        var version = Assert.Single(StaticSettings.VersionList.Where(v => v.GenreName == PracticeOpt.Group));
+        foreach (var id in second.Ids)
+        {
+            var song = fixture.Settings.GetMusic(id, second.OptName);
+            Assert.NotNull(song);
+            Assert.Equal(genre.Id, song.GenreId);
+            Assert.Equal(version.Id, song.AddVersionId);
+            var wave = await AudioConvert.GetCachedWavPath(song.CueId);
+            Assert.NotNull(wave);
+            using var reader = new WaveFileReader(wave);
+            Assert.True(reader.Length > 0);
+        }
+    }
+
     private static string[] Snapshot(string directory) => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
         .Select(f => Path.GetRelativePath(directory, f) + ":" + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(f))))
         .Order(StringComparer.Ordinal).ToArray();
@@ -63,6 +126,7 @@ public sealed class PracticeSongsTests
         private readonly Dictionary<int,string> previousMovies = new(StaticSettings.MovieDataMap);
         private readonly string[] previousErrors = [..StaticSettings.StartupErrorsList];
         internal StaticSettings Settings { get; }
+        internal string GameRoot => root.FullName;
 
         internal Fixture()
         {

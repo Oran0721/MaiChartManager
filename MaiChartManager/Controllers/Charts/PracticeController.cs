@@ -18,7 +18,7 @@ public sealed class PracticeController(StaticSettings settings, ILogger<Practice
         {
             var (music, chart, cue) = PracticeSongs.Read(settings, assetDir, id, level);
             return Ok(new { chart.Resolution, chart.EndTick, chart.Tempos, chart.Meters, chart.Notes,
-                OptName = settings.GetFreeAssetDir(), BaseTitle = music.Name, AudioId = cue });
+                OptName = PracticeOpt.SuggestName(StaticSettings.GamePath), BaseTitle = music.Name, AudioId = cue });
         }
         catch (InvalidDataException e) { return BadRequest(e.Message); }
         catch (FileNotFoundException) { return NotFound("谱面或音频不存在。"); }

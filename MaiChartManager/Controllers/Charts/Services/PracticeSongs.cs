@@ -14,7 +14,7 @@ public static class PracticeSongs
     public sealed record Request(long[] Cuts, string OptName, string BaseTitle, double PreBeats = 2, double PostBeats = 2, double FadeInBeats = 1, double FadeOutBeats = 1, string[]? SegmentTitles = null);
     internal sealed record Result(string OptName, int[] Ids, string[] Titles);
     internal sealed record Update(string Stage, int Part, int Parts, string Message);
-    private const string Group = "练习分区", Image = "UI_CMN_TabTitle_MCMPractice";
+    private const string Group = PracticeOpt.Group;
     private static void Require(bool condition, string reason) { if (!condition) throw new InvalidDataException(reason); }
     private static int Slot(int id) => (int)(Math.Abs((long)id) % 10000);
 
@@ -69,6 +69,7 @@ public static class PracticeSongs
         var opt = await settings.PublishAssetDir(request.OptName, false, async stage =>
         {
             if (StaticSettings.GamePath != game) throw new IOException("游戏目录已变化，请重新打开谱面。");
+            PracticeOpt.CheckName(game, request.OptName);
             var existing = settings.GetMusicList().ToArray();
             var names = existing.Select(m => m.Name.Normalize(NormalizationForm.FormKC)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             Require(titles.All(t => names.Add(t.Normalize(NormalizationForm.FormKC))), "曲名重复或已经存在。");
@@ -79,19 +80,8 @@ public static class PracticeSongs
             ids = Enumerable.Range(8000, 1000).Where(n => !used.Contains(n) && !StaticSettings.AcbAwb.ContainsKey($"music{n:D6}.acb") && !StaticSettings.AcbAwb.ContainsKey($"music{n:D6}.awb"))
                 .Take(count).Select(n => id / 10000 * 10000 + n).ToArray();
             Require(ids.Length == count, "练习曲号段没有足够的空位。");
-            int Allocate(IEnumerable<int> occupied) => Enumerable.Range(900, 9100).Except(occupied).First();
-            var genre = StaticSettings.GenreList.FirstOrDefault(x => x.GenreName == Group);
-            var version = StaticSettings.VersionList.FirstOrDefault(x => x.GenreName == Group);
-            int g = genre?.Id ?? Allocate(StaticSettings.GenreList.Select(x => x.Id).Concat(existing.Select(x => x.GenreId)));
-            int v = version?.Id ?? Allocate(StaticSettings.VersionList.Select(x => x.Id).Concat(existing.Select(x => x.AddVersionId)));
-            int code = version?.Version ?? v * 1000 + 1;
-            if (genre == null) WriteCategory(stage, true, g, code);
-            if (version == null) WriteCategory(stage, false, v, code);
-            if (genre == null || version == null)
-            {
-                var imageDir = Directory.CreateDirectory(Path.Combine(stage, "Common", "Sprites", "Tab", "Title"));
-                File.Copy(Path.Combine(AppContext.BaseDirectory, "PracticeTab.png"), Path.Combine(imageDir.FullName, Image + ".png"));
-            }
+            var (g, v, code) = PracticeOpt.WriteResources(game, stage,
+                existing.Select(x => x.GenreId), existing.Select(x => x.AddVersionId), existing.Select(x => x.Version));
             var sound = Directory.CreateDirectory(Path.Combine(stage, "SoundData"));
             for (int i = 0; i < count; i++)
             {
@@ -106,19 +96,10 @@ public static class PracticeSongs
                 if (jacket != null) AssetBundleCreator.CreateMusicJacketAssetBundles(jacket, Path.Combine(stage, "AssetBundleImages"), key);
             }
             await Step("publishing", count, "正在加入曲库…");
+            PracticeOpt.CheckName(game, request.OptName);
         }, token);
         if (ids.Any(n => settings.GetMusic(n, opt) == null)) throw new IOException($"{opt} 已写入，但曲库未读回全部分段；请检查新包，不要重试。");
         return new(opt, ids, titles);
-    }
-
-    private static void WriteCategory(string stage, bool genre, int id, int code)
-    {
-        var (tag, name) = genre ? ("MusicGenre", $"musicgenre{id:D6}") : ("MusicVersion", $"MusicVersion{id:D6}");
-        var dir = Directory.CreateDirectory(Path.Combine(stage, genre ? "musicGenre" : "musicVersion", name));
-        new XElement(tag + "Data", new XElement("dataName", name), new XElement("name", new XElement("id", id), new XElement("str", Group)),
-            new XElement("genreName", Group), new XElement("genreNameTwoLine", Group), genre ? null : new XElement("version", code),
-            new XElement("Color", new XElement("R", 99), new XElement("G", 190), new XElement("B", 168)),
-            new XElement("FileName", Image), new XElement("priority", 0), new XElement("disable", false)).Save(Path.Combine(dir.FullName, tag + ".xml"));
     }
 
     private static XElement WriteMusic(XElement source, int id, int level, string title, int count, int genre, int version, int code)
