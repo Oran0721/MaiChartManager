@@ -42,7 +42,7 @@ export default defineComponent({
     assetDir: {type: String, required: true}, songId: {type: String, required: true}, level: {type: String, required: true},
     send: {type: Function as PropType<Send>, required: true}, ready: Boolean,
   },
-  emits: {audioId: (_id: number) => true, audition: (_active: boolean) => true, busy: (_active: boolean) => true},
+  emits: {audioId: (_id: number) => true, preparing: (_active: boolean) => true, audition: (_active: boolean) => true, busy: (_active: boolean) => true},
   setup(props, {emit}) {
     const path = [props.assetDir, props.songId, props.level].map(encodeURIComponent).join('/');
     const controls = createUnityControls(props.send);
@@ -81,7 +81,7 @@ export default defineComponent({
     }
     async function load() {
       if (loading.value) return;
-      error.value = ''; loading.value = true;
+      error.value = ''; loading.value = true; emit('preparing', true);
       try {
         await ensureBackendUrl();
         if (abort.signal.aborted) return;
@@ -108,17 +108,18 @@ export default defineComponent({
         audio.value = decoded; info.value = chart; opt.value = chart.optName; title.value = chart.baseTitle;
         emit('audioId', chart.audioId);
       } catch (e) { if (!abort.signal.aborted) showError(e); }
-      finally { loading.value = false; }
+      finally { loading.value = false; if (!abort.signal.aborted) emit('preparing', false); }
     }
     async function audition(part: typeof parts.value[number]) {
       if (!audio.value || !context || !clock.value || !props.ready) return;
       const wasPlaying = auditioning.value === part.key;
       stopAudition();
       if (wasPlaying) return;
-      controls.stop();
-      const token = auditionToken;
       const w = clock.value.windowFor(part.start, part.end, audio.value.duration, margins);
       if (w.end <= w.start) return;
+      const token = auditionToken;
+      emit('audition', true);
+      controls.stop();
       try {
         await context.resume();
         if (token !== auditionToken || abort.signal.aborted) return;

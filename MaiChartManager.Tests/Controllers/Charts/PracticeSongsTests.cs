@@ -171,6 +171,30 @@ public sealed class PracticeSongsTests
         for (int i = 0; i < results.Length; i++) Assert.Equal(i % 2 == 0 ? looping : nonLooping, results[i]);
     }
 
+    [Fact]
+    public async Task OverlappingPreviewRequestsGetACompleteWav()
+    {
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.GameRoot, "preview.acb");
+        using var wav = new MemoryStream();
+        var pcm = new byte[44100 * 2];
+        RandomNumberGenerator.Fill(pcm);
+        using (var raw = new RawSourceWaveStream(new MemoryStream(pcm), new WaveFormat(44100, 16, 1)))
+            WaveFileWriter.WriteWavFileToStream(wav, raw);
+        wav.Position = 0;
+        Audio.SavePcmBank(path, wav);
+        var readers = Enumerable.Range(0, 4).Select(async _ =>
+        {
+            var cached = await AudioConvert.GetCachedWavPath(path, Path.ChangeExtension(path, ".awb"));
+            using var reader = new WaveFileReader(cached);
+            Assert.Equal(pcm.Length, reader.Length);
+            reader.ReadExactly(new byte[pcm.Length]);
+            return cached;
+        });
+        var files = await Task.WhenAll(readers);
+        Assert.Single(files.Distinct());
+    }
+
     private static string[] Snapshot(string directory) => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
         .Select(f => Path.GetRelativePath(directory, f) + ":" + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(f))))
         .Order(StringComparer.Ordinal).ToArray();

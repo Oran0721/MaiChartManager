@@ -30,7 +30,7 @@ export default defineComponent({
     });
 
     const canPractice = isLocalHost && !side && /^[A-Z]\d{3}$/.test(assetDir) && /^\d+$/.test(songId) && Number(songId) > 0 && Number(songId) < 20000 && /^[0-4]$/.test(level);
-    const ready = ref(false), editing = ref(false), audition = ref(false), busy = ref(false);
+    const ready = ref(false), editing = ref(false), preparing = ref(false), audition = ref(false), busy = ref(false);
     let audioId = Number(songId) % 10000, timer: ReturnType<typeof setTimeout> | undefined, disposed = false;
     const send = (object: string, method: string, value?: number) => { unityContext.sendMessage(object, method, value); };
     function loadPreview() {
@@ -52,14 +52,16 @@ export default defineComponent({
     return () => (
       <div style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column' }}>
         {canPractice && <button class="self-start mx-4 my-2 rounded border border-gray-400/50 px-3 py-1" disabled={!ready.value || busy.value} onClick={() => {
-          if (!editing.value) send('GameMain', 'OnStopButtonClick');
+          preparing.value = !editing.value;
+          if (preparing.value) send('GameMain', 'OnStopButtonClick');
           editing.value = !editing.value;
         }}>{t(editing.value ? 'practice.back' : 'practice.open')}</button>}
-        <div style={{ flex: 1, minHeight: 0 }} inert={audition.value}>
+        <div style={{ flex: 1, minHeight: 0 }} inert={preparing.value || audition.value || busy.value}>
           <UnityVue unity={unityContext} height="100%" width="100%" />
         </div>
         {editing.value && <PracticeEditor assetDir={assetDir} songId={songId} level={level} ready={ready.value} send={send}
           onAudioId={id => { if (audioId !== id) { audioId = id; if (ready.value) loadPreview(); } }}
+          onPreparing={active => preparing.value = active}
           onAudition={active => audition.value = active} onBusy={active => busy.value = active}/>}
       </div>
     );
