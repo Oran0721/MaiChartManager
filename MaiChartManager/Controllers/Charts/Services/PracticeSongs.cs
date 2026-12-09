@@ -16,7 +16,7 @@ public static class PracticeSongs
     internal sealed record Update(string Stage, int Part, int Parts, string Message);
     private const string Group = PracticeOpt.Group;
     private static void Require(bool condition, string reason) { if (!condition) throw new InvalidDataException(reason); }
-    private static int Slot(int id) => (int)(Math.Abs((long)id) % 10000);
+    private static int Slot(int id) => PracticeOpt.Slot(id);
 
     internal static (MusicXmlWithABJacket Music, PracticeChart Chart, int Cue) Read(StaticSettings settings, string assetDir, int id, int level)
     {
@@ -71,13 +71,10 @@ public static class PracticeSongs
             if (StaticSettings.GamePath != game) throw new IOException("游戏目录已变化，请重新打开谱面。");
             PracticeOpt.CheckName(game, request.OptName);
             var existing = settings.GetMusicList().ToArray();
-            var names = existing.Select(m => m.Name.Normalize(NormalizationForm.FormKC)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var (used, names) = PracticeOpt.ReadOccupancy(game, token);
             Require(titles.All(t => names.Add(t.Normalize(NormalizationForm.FormKC))), "曲名重复或已经存在。");
-            var used = existing.SelectMany(m => new[] { m.Id, m.CueId, m.MovieId })
-                .Concat(StaticSettings.AssetBundleJacketMap.Keys).Concat(StaticSettings.PseudoAssetBundleJacketMap.Keys).Concat(StaticSettings.MovieDataMap.Keys)
-                .Select(Slot).ToHashSet();
             used.Add(Slot(id)); used.Add(Slot(cue));
-            ids = Enumerable.Range(8000, 1000).Where(n => !used.Contains(n) && !StaticSettings.AcbAwb.ContainsKey($"music{n:D6}.acb") && !StaticSettings.AcbAwb.ContainsKey($"music{n:D6}.awb"))
+            ids = Enumerable.Range(PracticeOpt.FirstSlot, PracticeOpt.SlotCount).Where(n => !used.Contains(n))
                 .Take(count).Select(n => id / 10000 * 10000 + n).ToArray();
             Require(ids.Length == count, "练习曲号段没有足够的空位。");
             var (g, v, code) = PracticeOpt.WriteResources(game, stage,
@@ -113,6 +110,9 @@ public static class PracticeSongs
             File.WriteAllText(Path.Combine(stage, "练习曲生成记录.txt"), memo.ToString());
             await Step("publishing", count, "正在加入曲库…");
             PracticeOpt.CheckName(game, request.OptName);
+            var (currentSlots, currentTitles) = PracticeOpt.ReadOccupancy(game, token);
+            if (ids.Any(n => currentSlots.Contains(Slot(n))) || titles.Any(t => currentTitles.Contains(t.Normalize(NormalizationForm.FormKC))))
+                throw new IOException("编码期间曲号、共享资源编号或曲名已被占用，本批未发布。请重新生成。");
         }, token);
         if (ids.Any(n => settings.GetMusic(n, opt) == null)) throw new IOException($"{opt} 已写入，但曲库未读回全部分段；请检查新包，不要重试。");
         return new(opt, ids, titles);

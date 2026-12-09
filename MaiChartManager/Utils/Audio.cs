@@ -151,6 +151,8 @@ public static class Audio
         }
     }
 
+    private static readonly object HcaLoopLock = new();
+
     public static byte[] ConvertFile(
         Stream s,
         FileType encodeType,
@@ -158,8 +160,6 @@ public static class Audio
         bool loop,
         ulong encryptionKey = 0)
     {
-        ConvertStatics.SetLoop(loop, 0, 0);
-
         var options = new Options
         {
             KeyCode = encryptionKey,
@@ -182,12 +182,17 @@ public static class Audio
             ms.Position = 0;
         }
 
-        byte[] track = ConvertStream.ConvertFile(options, ms, encodeType, convertToType);
+        if (convertToType != FileType.Hca)
+            return ConvertStream.ConvertFile(options, ms, encodeType, convertToType);
 
-        //if (convertToType == FileType.Hca && loop)
-        //    track = HCA.EncodeLoop(track, loop);
-
-        return track;
+        // The normal workflow is sequential. Protect the writer's process-wide loop state
+        // if separate MCM windows issue audio operations at the same time.
+        lock (HcaLoopLock)
+        {
+            ConvertStatics.SetLoop(loop, 0, 0);
+            try { return ConvertStream.ConvertFile(options, ms, encodeType, convertToType); }
+            finally { ConvertStatics.ResetLoop(); }
+        }
     }
 
     private static FileType GetFileType(EncodeType encodeType)

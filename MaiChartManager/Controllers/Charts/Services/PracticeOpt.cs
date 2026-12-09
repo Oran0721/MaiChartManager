@@ -37,6 +37,64 @@ internal static class PracticeOpt
             throw new IOException("这个 Opt 名称已经被占用，请换一个名称。不会覆盖或自动改名。");
     }
 
+    internal const int FirstSlot = 8000, SlotCount = 1000;
+    internal static int Slot(int id) => (int)(Math.Abs((long)id) % 10000);
+
+    internal static (HashSet<int> Slots, HashSet<string> Titles) ReadOccupancy(string gameRoot, CancellationToken token)
+    {
+        var slots = new HashSet<int>();
+        var titles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void ReserveName(string name)
+        {
+            foreach (var prefix in new[] { "music", "ui_jacket_" })
+                if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) { name = name[prefix.Length..]; break; }
+            if (int.TryParse(name.Split('_', 2)[0], NumberStyles.None, CultureInfo.InvariantCulture, out var id)) slots.Add(Slot(id));
+        }
+        void ReserveFiles(string? dir)
+        {
+            if (dir == null || !Directory.Exists(dir)) return;
+            foreach (var file in Directory.EnumerateFiles(dir))
+            {
+                token.ThrowIfCancellationRequested();
+                ReserveName(Path.GetFileNameWithoutExtension(file));
+            }
+        }
+        foreach (var pack in Packs(gameRoot).Where(Directory.Exists))
+        {
+            token.ThrowIfCancellationRequested();
+            ReserveFiles(StaticSettings.ResolveSubDir(pack, "SoundData"));
+            ReserveFiles(StaticSettings.ResolveSubDir(pack, "MovieData"));
+            if (StaticSettings.ResolveSubDir(pack, "AssetBundleImages") is { } images)
+            {
+                ReserveFiles(StaticSettings.ResolveSubDir(images, "jacket"));
+                ReserveFiles(StaticSettings.ResolveSubDir(images, "jacket_s"));
+            }
+            if (StaticSettings.ResolveSubDir(pack, "music") is not { } songs) continue;
+            foreach (var dir in Directory.EnumerateDirectories(songs))
+            {
+                token.ThrowIfCancellationRequested();
+                ReserveName(Path.GetFileName(dir));
+                foreach (var file in Directory.EnumerateFiles(dir))
+                {
+                    if (Path.GetExtension(file).Equals(".ma2", StringComparison.OrdinalIgnoreCase)) ReserveName(Path.GetFileNameWithoutExtension(file));
+                    if (!Path.GetFileName(file).Equals("Music.xml", StringComparison.OrdinalIgnoreCase)) continue;
+                    using var xml = System.Xml.XmlReader.Create(file, new System.Xml.XmlReaderSettings
+                    {
+                        DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 2 * 1024 * 1024
+                    });
+                    var music = XElement.Load(xml);
+                    foreach (var key in new[] { "name", "cueName", "movieName" })
+                        if (int.TryParse((string?)music.Element(key)?.Element("id"), out int id)) slots.Add(Slot(id));
+                    if ((string?)music.Element("name")?.Element("str") is { } title)
+                        titles.Add(title.Trim().Normalize(System.Text.NormalizationForm.FormKC));
+                }
+            }
+        }
+        ReserveFiles(StaticSettings.ImageAssetsDir);
+        ReserveFiles(StaticSettings.MovieAssetsDir);
+        return (slots, titles);
+    }
+
     private static int VersionCode(int id) => id * 1000 + 1;
 
     private static (string Folder, string Prefix, string Tag) Layout(bool genre) => genre

@@ -105,6 +105,10 @@ public sealed class PracticeSongsTests
         await fixture.Settings.RescanAll();
         Assert.Equal(original, Snapshot(source));
         Assert.Equal(3, fixture.Settings.GetMusicList().Count);
+        var recycled = await PracticeSongs.Generate(fixture.Settings, "A000", 10123, 3,
+            request with { BaseTitle = "Third exercise" }, null, default);
+        Assert.Equal(first.Ids, recycled.Ids);
+        Assert.Equal(original, Snapshot(source));
         var genre = Assert.Single(StaticSettings.GenreList.Where(g => g.GenreName == PracticeOpt.Group));
         var version = Assert.Single(StaticSettings.VersionList.Where(v => v.GenreName == PracticeOpt.Group));
         foreach (var id in second.Ids)
@@ -118,6 +122,53 @@ public sealed class PracticeSongsTests
             using var reader = new WaveFileReader(wave);
             Assert.True(reader.Length > 0);
         }
+    }
+
+    [Fact]
+    public async Task ChecksUnscannedResourcesBeforeEncodingAndAgainBeforePublishing()
+    {
+        using var fixture = new Fixture();
+        fixture.Seed();
+        await fixture.Settings.RescanAll();
+        var root = StaticSettings.StreamingAssets;
+        var meta = Directory.CreateDirectory(Path.Combine(root, "N001", "music", "external"));
+        File.WriteAllText(Path.Combine(meta.FullName, "Music.xml"), "<MusicData><name><id>18000</id><str>Other chart</str></name><cueName><id>8001</id></cueName></MusicData>");
+        var cover = Directory.CreateDirectory(Path.Combine(StaticSettings.GamePath, "option", "N002", "AssetBundleImages", "jacket_s"));
+        File.WriteAllText(Path.Combine(cover.FullName, "ui_jacket_008002_s.ab"), "existing cover");
+        var request = new PracticeSongs.Request([384], "A789", "Synthetic occupancy");
+        var during = Path.Combine(root, "N003", "SoundData", "music008003.awb");
+        await Assert.ThrowsAsync<IOException>(() => PracticeSongs.Generate(fixture.Settings, "A000", 10123, 3, request, update =>
+        {
+            if (update.Stage == "publishing")
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(during)!);
+                File.WriteAllText(during, "late sound");
+            }
+            return Task.CompletedTask;
+        }, default));
+        Assert.False(Directory.Exists(Path.Combine(root, "A789")));
+        Assert.Empty(Directory.EnumerateDirectories(root, ".mcm-*"));
+        Assert.Equal("late sound", File.ReadAllText(during));
+        var result = await PracticeSongs.Generate(fixture.Settings, "A000", 10123, 3, request, null, default);
+        Assert.Equal(new[] { 18004, 18005 }, result.Ids);
+    }
+
+    [Fact]
+    public async Task OverlappingHcaWritesKeepTheirOwnLoopSettings()
+    {
+        byte[] Encode(bool loop)
+        {
+            using var wav = new MemoryStream();
+            using var raw = new RawSourceWaveStream(new MemoryStream(new byte[44100 * 2]), new WaveFormat(44100, 16, 1));
+            WaveFileWriter.WriteWavFileToStream(wav, raw);
+            wav.Position = 0;
+            return Audio.ConvertFile(wav, VGAudio.Cli.FileType.Wave, VGAudio.Cli.FileType.Hca, loop);
+        }
+        var looping = Encode(true);
+        var nonLooping = Encode(false);
+        Assert.False(looping.SequenceEqual(nonLooping));
+        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() => Encode(i % 2 == 0))));
+        for (int i = 0; i < results.Length; i++) Assert.Equal(i % 2 == 0 ? looping : nonLooping, results[i]);
     }
 
     private static string[] Snapshot(string directory) => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
